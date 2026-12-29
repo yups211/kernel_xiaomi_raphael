@@ -1,95 +1,45 @@
-name: Continues testing
+name: Build Raphael Kernel (OC 3GHz + DDR + BakaSU + BBR)
 
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    env:
-      KBUILD_BUILD_USER: NATO66613
-      KBUILD_BUILD_HOST: KREMLIN
+    runs-on: ubuntu-22.04
     steps:
-      - name: Checkout repository
+      - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          depth: 1
 
-      - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          create-symlink: true
-          key: kernel-build-cache
-          restore-keys: |
-            kernel-build-cache
-          max-size: '10G'
-
-      - name: Restore toolchain cache
-        id: restore-clang
-        uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/r547379
-          key: clang-r547379
-
-      - name: Install build dependencies
+      - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex libelf-dev libncurses-dev libssl-dev unzip zip wget libarchive-tools
-          
-          ccache --show-stats
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev clang lld llvm
 
-      - name: Deploy Clang
-        if: steps.restore-clang.outputs.cache-hit != 'true'
+      - name: Build Kernel (raphael_defconfig)
         run: |
-          git clone https://gitlab.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-r547379.git /home/runner/r547379 --depth=1
+          export ARCH=arm64
+          export SUBARCH=arm64
+          make O=out raphael_defconfig
+          make -j$(nproc --all) O=out \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            LLVM=1 \
+            LLVM_IAS=1
 
-      - name: Save clang
-        if: steps.restore-clang.outputs.cache-hit != 'true'
-        id: cache-clang-save
-        uses: actions/cache/save@v4
-        with:
-          path: /home/runner/r547379
-          key: clang-r547379
-
-      - name: Build the kernel with `ccache`
+      - name: Package with AnyKernel3
         run: |
-          export CLANG_PATH=$HOME/r547379/bin
-          export PATH=${CLANG_PATH}:${PATH}
-          
-          # Use ccache explicitly
-          make LLVM=1 LLVM_IAS=1 CC="ccache clang" raphael_defconfig
-          make LLVM=1 LLVM_IAS=1 CC="ccache clang" -j$(grep -c ^processor /proc/cpuinfo)
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          cd AnyKernel3
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel.sh
+          zip -r9 ../Raphael-Custom-OC3GHz-BakaSU-BBR.zip * -x .git README.md *placeholder
 
-          # Show ccache stats after build
-          ccache --show-stats
-          ccache --show-config
-        shell: bash
-
-      - name: Repack Kernel Artifacts
-        run: |
-          git clone --depth=1 https://github.com/SOVIET-ANDROID/AnyKernel3.git $HOME/AnyKernel3
-          cp out/arch/arm64/boot/Image.gz-dtb $HOME/AnyKernel3/
-          cp out/arch/arm64/boot/dtbo.img $HOME/AnyKernel3/
-
-          # Determine branch name and commit hash (first 6 characters)
-          BRANCH=$(echo "${GITHUB_REF#refs/heads/}" | sed 's|/|-|g')
-          COMMIT_HASH=$(echo "$GITHUB_SHA" | cut -c1-6)
-          ZIP_NAME="${BRANCH}-${COMMIT_HASH}.zip"
-          echo $ZIP_NAME
-
-          # Export ZIP_NAME for later steps
-          echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
-
-          # Move entire AnyKernel3 directory to workspace
-          mv "$HOME/AnyKernel3" "$GITHUB_WORKSPACE/AnyKernel3"
-
-          # Verify contents of AnyKernel3 in workspace
-          ls -lah $GITHUB_WORKSPACE/AnyKernel3
-        shell: bash
-
-      - name: Upload Kernel Artifact
+      - name: Upload Kernel ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ZIP_NAME }}  # Dynamic naming for artifact
-          path: ${{ github.workspace }}/AnyKernel3/
+          name: Raphael-Custom-OC3GHz-BakaSU-BBR
+          path: Raphael-Custom-OC3GHz-BakaSU-BBR.zip
